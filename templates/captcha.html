@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Проверка пользователя</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<main class="container captcha-container">
+    <header>
+        <h1>Проверка пользователя</h1>
+        <p>Лабораторная работа № 1, вариант 9</p>
+    </header>
+
+    <section class="card captcha-card">
+        <h2>Проверка на робота</h2>
+        <p>Для перехода к веб-приложению подтвердите, что вы не робот.</p>
+
+        <form method="post">
+            {{ form.hidden_tag() }}
+
+            <div class="field">
+                {{ form.recaptcha }}
+
+                {% for error in form.recaptcha.errors %}
+                    <div class="error">Не удалось выполнить проверку reCAPTCHA.</div>
+                {% endfor %}
+            </div>
+
+            {{ form.submit(class="button") }}
+        </form>
+    </section>
+</main>
+</body>
+</html>

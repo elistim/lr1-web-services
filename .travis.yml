@@ -1,0 +1,14 @@
+language: python
+python:
+  - "3.13"
+cache: pip
+install:
+  - pip install -r requirements.txt
+  - pip install pytest
+script:
+  - pytest -q
+env:
+  global:
+    - SECRET_KEY=test-secret
+    - RECAPTCHA_PUBLIC_KEY=test-public
+    - RECAPTCHA_PRIVATE_KEY=test-private

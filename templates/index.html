@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ЛР №1 — вариант 9</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+<main class="container">
+    <header>
+        <h1>Изменение интенсивности цветовых каналов RGB</h1>
+        <p>Лабораторная работа № 1, вариант 9</p>
+    </header>
+
+    <section class="card">
+        <form method="post" enctype="multipart/form-data" novalidate>
+            {{ form.hidden_tag() }}
+
+            <div class="field">
+                {{ form.image.label }}
+                {{ form.image(accept="image/png,image/jpeg") }}
+
+                {% for error in form.image.errors %}
+                    <div class="error">{{ error }}</div>
+                {% endfor %}
+            </div>
+
+            {% if current_source %}
+                <div class="current-file">
+                    Текущее изображение уже сохранено на сервере. Чтобы заменить его,
+                    выберите новый файл.
+                </div>
+            {% endif %}
+
+            <div class="factors">
+                <div class="field channel red">
+                    <label for="red_factor">
+                        Коэффициент R: <strong id="red-value">1.0</strong>
+                    </label>
+                    {{ form.red_factor(type="range", min="0", max="2", step="0.1") }}
+                    <small>0 — убрать красный канал; 1 — без изменений; 2 — усилить в 2 раза.</small>
+                    {% for error in form.red_factor.errors %}<div class="error">{{ error }}</div>{% endfor %}
+                </div>
+
+                <div class="field channel green">
+                    <label for="green_factor">
+                        Коэффициент G: <strong id="green-value">1.0</strong>
+                    </label>
+                    {{ form.green_factor(type="range", min="0", max="2", step="0.1") }}
+                    <small>0 — убрать зелёный канал; 1 — без изменений; 2 — усилить в 2 раза.</small>
+                    {% for error in form.green_factor.errors %}<div class="error">{{ error }}</div>{% endfor %}
+                </div>
+
+                <div class="field channel blue">
+                    <label for="blue_factor">
+                        Коэффициент B: <strong id="blue-value">1.0</strong>
+                    </label>
+                    {{ form.blue_factor(type="range", min="0", max="2", step="0.1") }}
+                    <small>0 — убрать синий канал; 1 — без изменений; 2 — усилить в 2 раза.</small>
+                    {% for error in form.blue_factor.errors %}<div class="error">{{ error }}</div>{% endfor %}
+                </div>
+            </div>
+
+            <div class="save-panel">
+                <div class="field format-field">
+                    {{ form.output_format.label }}
+                    {{ form.output_format() }}
+                </div>
+
+                <div class="save-action">
+                    {{ form.submit(class="button") }}
+                    <small>
+                        Предварительный результат изменяется сразу. При сохранении Flask
+                        повторно обрабатывает исходное изображение в полном разрешении.
+                    </small>
+                </div>
+            </div>
+        </form>
+    </section>
+
+    <section id="live-preview" class="card" hidden>
+        <h2>Результат</h2>
+        <p>Изображение и распределение цветов изменяются автоматически при перемещении ползунков.</p>
+
+        <div class="grid two">
+            <figure>
+                <canvas id="source-canvas"></canvas>
+                <figcaption>Исходное изображение</figcaption>
+            </figure>
+
+            <figure>
+                <canvas id="result-canvas"></canvas>
+                <figcaption>Изменённое изображение</figcaption>
+            </figure>
+        </div>
+
+        <div class="grid two histograms">
+            <figure>
+                <canvas id="source-histogram" class="histogram-canvas"></canvas>
+                <figcaption>Распределение цветов исходного изображения</figcaption>
+            </figure>
+
+            <figure>
+                <canvas id="result-histogram" class="histogram-canvas"></canvas>
+                <figcaption>Распределение цветов изменённого изображения</figcaption>
+            </figure>
+        </div>
+    </section>
+</main>
+
+<script>
+const imageInput = document.getElementById("image");
+const redSlider = document.getElementById("red_factor");
+const greenSlider = document.getElementById("green_factor");
+const blueSlider = document.getElementById("blue_factor");
+
+const redValue = document.getElementById("red-value");
+const greenValue = document.getElementById("green-value");
+const blueValue = document.getElementById("blue-value");
+
+const previewSection = document.getElementById("live-preview");
+const sourceCanvas = document.getElementById("source-canvas");
+const resultCanvas = document.getElementById("result-canvas");
+const sourceHistogram = document.getElementById("source-histogram");
+const resultHistogram = document.getElementById("result-histogram");
+
+const sourceContext = sourceCanvas.getContext("2d");
+const resultContext = resultCanvas.getContext("2d");
+
+let sourceImageData = null;
+
+const currentSourceUrl = {% if current_source %}
+    {{ url_for('static', filename=current_source)|tojson }};
+{% else %}
+    null;
+{% endif %}
+
+function updateSliderLabels() {
+    redValue.textContent = Number(redSlider.value).toFixed(1);
+    greenValue.textContent = Number(greenSlider.value).toFixed(1);
+    blueValue.textContent = Number(blueSlider.value).toFixed(1);
+}
+
+function clampColor(value) {
+    return Math.min(255, Math.max(0, value));
+}
+
+function processImage() {
+    if (sourceImageData === null) {
+        return;
+    }
+
+    const redFactor = Number(redSlider.value);
+    const greenFactor = Number(greenSlider.value);
+    const blueFactor = Number(blueSlider.value);
+    const source = sourceImageData.data;
+    const output = new ImageData(sourceImageData.width, sourceImageData.height);
+    const destination = output.data;
+
+    for (let i = 0; i < source.length; i += 4) {
+        destination[i] = clampColor(source[i] * redFactor);
+        destination[i + 1] = clampColor(source[i + 1] * greenFactor);
+        destination[i + 2] = clampColor(source[i + 2] * blueFactor);
+        destination[i + 3] = source[i + 3];
+    }
+
+    resultContext.putImageData(output, 0, 0);
+    drawHistogram(output, resultHistogram);
+}
+
+function drawHistogram(imageData, canvas) {
+    const red = new Uint32Array(256);
+    const green = new Uint32Array(256);
+    const blue = new Uint32Array(256);
+    const pixels = imageData.data;
+
+    for (let i = 0; i < pixels.length; i += 4) {
+        red[pixels[i]]++;
+        green[pixels[i + 1]]++;
+        blue[pixels[i + 2]]++;
+    }
+
+    function groupHistogram(values, groupSize = 4) {
+        const groupCount = Math.ceil(256 / groupSize);
+        const grouped = new Uint32Array(groupCount);
+
+        for (let i = 0; i < 256; i++) {
+            grouped[Math.floor(i / groupSize)] += values[i];
+        }
+
+        return grouped;
+    }
+
+    const redGrouped = groupHistogram(red);
+    const greenGrouped = groupHistogram(green);
+    const blueGrouped = groupHistogram(blue);
+
+    canvas.width = 600;
+    canvas.height = 320;
+
+    const ctx = canvas.getContext("2d");
+    const width = canvas.width;
+    const height = canvas.height;
+    const left = 75;
+    const right = 15;
+    const top = 20;
+    const bottom = 45;
+    const graphWidth = width - left - right;
+    const graphHeight = height - top - bottom;
+
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, width, height);
+
+    let maximum = 1;
+
+    for (let i = 0; i < redGrouped.length; i++) {
+        maximum = Math.max(
+            maximum,
+            redGrouped[i],
+            greenGrouped[i],
+            blueGrouped[i]
+        );
+    }
+
+    ctx.strokeStyle = "#555";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(left, top);
+    ctx.lineTo(left, height - bottom);
+    ctx.lineTo(width - right, height - bottom);
+    ctx.stroke();
+
+    ctx.fillStyle = "#444";
+    ctx.font = "12px Arial";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+
+    const xTicks = [0, 50, 100, 150, 200, 255];
+
+    for (const value of xTicks) {
+        const x = left + value / 255 * graphWidth;
+        ctx.beginPath();
+        ctx.moveTo(x, height - bottom);
+        ctx.lineTo(x, height - bottom + 5);
+        ctx.stroke();
+        ctx.fillText(value, x, height - bottom + 8);
+    }
+
+    ctx.fillText(
+        "Интенсивность канала, 0...255",
+        left + graphWidth / 2,
+        height - 17
+    );
+
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+
+    const yTickCount = 5;
+
+    for (let i = 0; i <= yTickCount; i++) {
+        const ratio = i / yTickCount;
+        const value = Math.round(maximum * ratio);
+        const y = height - bottom - ratio * graphHeight;
+
+        ctx.beginPath();
+        ctx.moveTo(left - 5, y);
+        ctx.lineTo(left, y);
+        ctx.stroke();
+        ctx.fillText(value.toString(), left - 8, y);
+
+        if (i > 0) {
+            ctx.save();
+            ctx.strokeStyle = "#e5e5e5";
+            ctx.beginPath();
+            ctx.moveTo(left, y);
+            ctx.lineTo(width - right, y);
+            ctx.stroke();
+            ctx.restore();
+        }
+    }
+
+    ctx.save();
+    ctx.translate(17, top + graphHeight / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#444";
+    ctx.fillText("Количество пикселей", 0, 0);
+    ctx.restore();
+
+    function drawChannel(values, color) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+
+        for (let i = 0; i < values.length; i++) {
+            const intensity = i * 255 / (values.length - 1);
+            const x = left + intensity / 255 * graphWidth;
+            const y = height - bottom - values[i] / maximum * graphHeight;
+
+            if (i === 0) {
+                ctx.moveTo(x, y);
+            } else {
+                ctx.lineTo(x, y);
+            }
+        }
+
+        ctx.stroke();
+    }
+
+    drawChannel(redGrouped, "red");
+    drawChannel(greenGrouped, "green");
+    drawChannel(blueGrouped, "blue");
+}
+
+function loadPreviewImage(source, revokeAfterLoad = false) {
+    const image = new Image();
+
+    image.onload = function () {
+        const maximumWidth = 800;
+        const maximumHeight = 600;
+        const scale = Math.min(
+            1,
+            maximumWidth / image.naturalWidth,
+            maximumHeight / image.naturalHeight
+        );
+
+        const width = Math.round(image.naturalWidth * scale);
+        const height = Math.round(image.naturalHeight * scale);
+
+        sourceCanvas.width = width;
+        sourceCanvas.height = height;
+        resultCanvas.width = width;
+        resultCanvas.height = height;
+
+        sourceContext.clearRect(0, 0, width, height);
+        sourceContext.drawImage(image, 0, 0, width, height);
+
+        sourceImageData = sourceContext.getImageData(0, 0, width, height);
+
+        previewSection.hidden = false;
+        drawHistogram(sourceImageData, sourceHistogram);
+        updateSliderLabels();
+        processImage();
+
+        if (revokeAfterLoad) {
+            URL.revokeObjectURL(source);
+        }
+    };
+
+    image.src = source;
+}
+
+imageInput.addEventListener("change", function () {
+    const file = imageInput.files[0];
+
+    if (!file) {
+        return;
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    loadPreviewImage(objectUrl, true);
+});
+
+redSlider.addEventListener("input", function () {
+    updateSliderLabels();
+    processImage();
+});
+
+greenSlider.addEventListener("input", function () {
+    updateSliderLabels();
+    processImage();
+});
+
+blueSlider.addEventListener("input", function () {
+    updateSliderLabels();
+    processImage();
+});
+
+updateSliderLabels();
+
+if (currentSourceUrl) {
+    loadPreviewImage(currentSourceUrl);
+}
+</script>
+</body>
+</html>
