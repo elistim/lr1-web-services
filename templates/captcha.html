@@ -21,11 +21,21 @@
             {{ form.hidden_tag() }}
 
             <div class="field">
+                {% if picture %}
+                <img src="data:image/png;base64,{{ picture }}"
+                     width="184" height="58" alt="Проверочный код из пяти символов">
+                {{ form.answer.label }}
+                {{ form.answer(autocomplete="off", maxlength=5, required=true) }}
+                {% for error in form.answer.errors %}
+                    <div class="error">{{ error }}</div>
+                {% endfor %}
+                {% else %}
                 {{ form.recaptcha }}
 
                 {% for error in form.recaptcha.errors %}
                     <div class="error">Не удалось выполнить проверку reCAPTCHA.</div>
                 {% endfor %}
+                {% endif %}
             </div>
 
             {{ form.submit(class="button") }}

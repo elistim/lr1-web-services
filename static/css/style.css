@@ -16,6 +16,11 @@ body { margin: 0; }
     max-width: 760px;
 }
 
+.card code {
+    font: 1rem Consolas, monospace;
+    overflow-wrap: anywhere;
+}
+
 header { margin-bottom: 24px; }
 h1 { margin-bottom: 8px; }
 header p { margin-top: 0; color: #5d6672; }

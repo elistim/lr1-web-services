@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: lr1-web-services
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn wsgi:app --bind 0.0.0.0:$PORT
+    healthCheckPath: /verify
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true

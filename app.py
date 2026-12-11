@@ -1,21 +1,30 @@
 """Flask web application for laboratory work 1, variant 9."""
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import os
+import re
+import secrets
+import time
 import uuid
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 
-from flask import Flask, redirect, render_template, send_file, session, url_for
+from flask import Flask, make_response, redirect, render_template, send_file, session, url_for
 from flask_wtf import FlaskForm, RecaptchaField
 from flask_wtf.file import FileAllowed, FileField
-from wtforms import FloatField, SelectField, SubmitField
+from PIL import Image, ImageDraw, ImageFont
+from wtforms import FloatField, SelectField, StringField, SubmitField
 from wtforms.validators import InputRequired, NumberRange, Optional
 from werkzeug.utils import secure_filename
 
 from image_processing import change_channel_intensity, load_rgb_image
 
 
+VERIFY_TOKEN = 'TUSUR-TIMOSHENKO-20261106-E781D95B'
 BASE_DIR = Path(__file__).resolve().parent
 UPLOAD_DIR = BASE_DIR / "static" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -42,14 +51,33 @@ EXPORT_FORMATS = {
 }
 
 
+def normalize_html(html: str) -> str:
+    """Canonical form used by the TUSUR verification checker."""
+    lines = (line.strip() for line in html.splitlines())
+    return "\n".join(re.sub(r"\s+", " ", line) for line in lines if line)
+
+
+def captcha_image(code: str) -> str:
+    """Draw a short challenge in memory, without uploading it to a service."""
+    image = Image.new("RGB", (184, 58), "#f3f5f7")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=32)
+    for i, char in enumerate(code):
+        draw.text((10 + 33 * i, 5 + secrets.randbelow(10)), char,
+                  font=font, fill="#16385a")
+    for _ in range(4):
+        draw.line((0, secrets.randbelow(58), 184, secrets.randbelow(58)),
+                  fill="#79a1bd")
+    buffer = BytesIO()
+    image.save(buffer, "PNG")
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
 def create_app(test_config: dict | None = None) -> Flask:
     app = Flask(__name__)
 
     app.config.update(
-        SECRET_KEY=os.environ.get(
-            "SECRET_KEY",
-            "lr1-variant9-development-key",
-        ),
+        SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
         MAX_CONTENT_LENGTH=10 * 1024 * 1024,
         WTF_CSRF_ENABLED=True,
         RECAPTCHA_PUBLIC_KEY=os.environ.get("RECAPTCHA_PUBLIC_KEY"),
@@ -59,14 +87,15 @@ def create_app(test_config: dict | None = None) -> Flask:
     if test_config:
         app.config.update(test_config)
 
-    if not app.config.get("TESTING"):
-        if not app.config.get("RECAPTCHA_PUBLIC_KEY"):
-            raise RuntimeError("Не задан RECAPTCHA_PUBLIC_KEY")
-        if not app.config.get("RECAPTCHA_PRIVATE_KEY"):
-            raise RuntimeError("Не задан RECAPTCHA_PRIVATE_KEY")
+    use_google = bool(app.config.get("RECAPTCHA_PUBLIC_KEY"))
+    if use_google != bool(app.config.get("RECAPTCHA_PRIVATE_KEY")):
+        raise RuntimeError("Для reCAPTCHA требуются оба ключа")
 
     class CaptchaForm(FlaskForm):
-        recaptcha = RecaptchaField()
+        if use_google:
+            recaptcha = RecaptchaField()
+        else:
+            answer = StringField("Код с картинки", validators=[InputRequired()])
         submit = SubmitField("Продолжить")
 
     class ImageForm(FlaskForm):
@@ -125,6 +154,19 @@ def create_app(test_config: dict | None = None) -> Flask:
 
         return source_name, source_path
 
+    @app.get("/verify")
+    def verify():
+        html = render_template(
+            "verify.html",
+            token=VERIFY_TOKEN,
+            today=date.today().isoformat(),
+        )
+        normalized = normalize_html(html).encode("utf-8")
+        response = make_response(html)
+        response.headers["X-Verify-Hash"] = hashlib.sha256(normalized).hexdigest()
+        response.cache_control.no_store = True
+        return response
+
     @app.route("/captcha", methods=["GET", "POST"])
     def captcha():
         # CAPTCHA выполняется один раз за текущую сессию браузера.
@@ -133,11 +175,32 @@ def create_app(test_config: dict | None = None) -> Flask:
 
         form = CaptchaForm()
 
-        if form.validate_on_submit():
-            session["captcha_ok"] = True
-            return redirect(url_for("index"))
+        def signature(nonce: str, text: str) -> str:
+            message = f"{nonce}:{text}".encode("utf-8")
+            return hmac.new(app.secret_key.encode(), message, "sha256").hexdigest()
 
-        return render_template("captcha.html", form=form)
+        if form.validate_on_submit():
+            challenge = session.pop("challenge", None)
+            if use_google or (
+                challenge and time.time() < challenge["expires"]
+                and hmac.compare_digest(
+                    challenge["digest"],
+                    signature(challenge["nonce"], form.answer.data.strip().upper()),
+                )
+            ):
+                session["captcha_ok"] = True
+                return redirect(url_for("index"))
+            form.answer.errors.append("Введите код с новой картинки.")
+
+        picture = None
+        if not use_google:
+            code = "".join(secrets.choice("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
+                           for _ in range(5))
+            nonce = secrets.token_hex(16)
+            session["challenge"] = dict(nonce=nonce, digest=signature(nonce, code),
+                                        expires=time.time() + 300)
+            picture = captcha_image(code)
+        return render_template("captcha.html", form=form, picture=picture)
 
     @app.route("/", methods=["GET", "POST"])
     def index():

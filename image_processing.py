@@ -24,4 +24,4 @@ def change_channel_intensity(
     )
     data = np.asarray(image, dtype=np.float32)
     changed = np.clip(data * factors, 0, 255).astype(np.uint8)
-    return Image.fromarray(changed, mode="RGB")
+    return Image.fromarray(changed)
